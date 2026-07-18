@@ -39,6 +39,7 @@ enum Engine
   ISMC,
   IC3_BOOL,
   IC3_BITS,
+  SEMANTIC_IC3,
   MBIC3,
   IC3IA_ENGINE,
   MSAT_IC3IA,
@@ -68,6 +69,7 @@ const std::unordered_map<std::string, Engine> str2engine(
       { "mbic3", MBIC3 },
       { "ic3bool", IC3_BOOL },
       { "ic3bits", IC3_BITS },
+      { "semantic-ic3", SEMANTIC_IC3 },
       { "ic3ia", IC3IA_ENGINE },
       { "msat-ic3ia", MSAT_IC3IA },
       { "ic3sa", IC3SA_ENGINE },
@@ -81,6 +83,13 @@ enum SyGuSTermMode : unsigned long
   SPLIT_FROM_DESIGN = 2,
   VAR_C_EQ_LT = 3,
   TERM_MODE_AUTO = 4
+};
+
+// SemanticIC3 blocking advisor mode
+enum SemanticIC3BlockingMode
+{
+  SEMANTIC_IC3_BLOCK_FALLBACK,
+  SEMANTIC_IC3_BLOCK_LLM
 };
 
 // Interp engine options
@@ -147,6 +156,13 @@ class PonoOptions
         mbic3_indgen_mode(default_mbic3_indgen_mode),
         ic3_functional_preimage_(default_ic3_functional_preimage_),
         ic3_unsatcore_gen_(default_ic3_unsatcore_gen_),
+        semantic_ic3_blocking_mode_(default_semantic_ic3_blocking_mode_),
+        semantic_ic3_advisor_timeout_ms_(
+            default_semantic_ic3_advisor_timeout_ms_),
+        semantic_ic3_max_candidates_(default_semantic_ic3_max_candidates_),
+        semantic_ic3_event_log_(default_semantic_ic3_event_log_),
+        verilog_source_(default_verilog_source_),
+        btor2_symbol_map_(default_btor2_symbol_map_),
         ic3ia_reduce_preds_(default_ic3ia_reduce_preds_),
         ic3ia_track_important_vars_(default_ic3ia_track_important_vars_),
         ic3ia_sim_cex_(default_ic3ia_sim_cex_),
@@ -264,6 +280,12 @@ class PonoOptions
   bool ic3_functional_preimage_;    ///< functional preimage in IC3
   bool ic3_unsatcore_gen_;  ///< generalize a cube during relative inductiveness
                             ///< check with unsatcore
+  SemanticIC3BlockingMode semantic_ic3_blocking_mode_;
+  unsigned long semantic_ic3_advisor_timeout_ms_;
+  unsigned long semantic_ic3_max_candidates_;
+  std::string semantic_ic3_event_log_;
+  std::string verilog_source_;
+  StringMap btor2_symbol_map_;
   bool ic3ia_reduce_preds_;  ///< reduce predicates with unsatcore in IC3IA
   bool ic3ia_track_important_vars_;  ///< prioritize predicates with marked
                                      ///< important variables
@@ -418,6 +440,13 @@ class PonoOptions
   static const unsigned int default_mbic3_indgen_mode = 0;
   static const bool default_ic3_functional_preimage_ = false;
   static const bool default_ic3_unsatcore_gen_ = true;
+  static const SemanticIC3BlockingMode default_semantic_ic3_blocking_mode_ =
+      SEMANTIC_IC3_BLOCK_FALLBACK;
+  static const unsigned long default_semantic_ic3_advisor_timeout_ms_ = 0;
+  static const unsigned long default_semantic_ic3_max_candidates_ = 0;
+  inline static const std::string default_semantic_ic3_event_log_ = "";
+  inline static const std::string default_verilog_source_ = "";
+  inline static const StringMap default_btor2_symbol_map_ = {};
   static const bool default_ic3ia_reduce_preds_ = true;
   static const bool default_ic3ia_track_important_vars_ = true;
   static const bool default_ic3ia_sim_cex_ = true;

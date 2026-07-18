@@ -29,6 +29,7 @@
 #include "engines/interpolantmc.h"
 #include "engines/kinduction.h"
 #include "engines/mbic3.h"
+#include "engines/semantic_ic3.h"
 #include "engines/syguspdr.h"
 #ifdef WITH_MSAT_IC3IA
 #include "engines/msat_ic3ia.h"
@@ -67,6 +68,8 @@ shared_ptr<SafetyProver> make_prover(Engine e,
     return make_shared<ModelBasedIC3>(p, ts, slv, opts);
   } else if (e == IC3_BITS) {
     return make_shared<IC3Bits>(p, ts, slv, opts);
+  } else if (e == SEMANTIC_IC3) {
+    return make_shared<SemanticIC3>(p, ts, slv, opts);
   } else if (e == IC3IA_ENGINE) {
     return make_shared<IC3IA>(p, ts, slv, opts);
 #ifdef WITH_MSAT_IC3IA

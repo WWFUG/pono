@@ -306,6 +306,7 @@ int main(int argc, char ** argv)
       logger.log(2, "Parsing BTOR2 file: {}", pono_options.filename_);
       FunctionalTransitionSystem fts(s);
       BTOR2Encoder btor_enc(pono_options.filename_, fts);
+      pono_options.btor2_symbol_map_ = btor_enc.get_symbol_map();
       const TermVec & propvec = btor_enc.propvec();
       const auto & justicevec = btor_enc.justicevec();
       unsigned int num_props =

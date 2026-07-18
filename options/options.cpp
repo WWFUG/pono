@@ -68,6 +68,11 @@ enum optionIndex
   IC3_GEN_MAX_ITER,
   IC3_FUNCTIONAL_PREIMAGE,
   NO_IC3_UNSATCORE_GEN,
+  SEMANTIC_IC3_BLOCKING,
+  SEMANTIC_IC3_ADVISOR_TIMEOUT_MS,
+  SEMANTIC_IC3_MAX_CANDIDATES,
+  SEMANTIC_IC3_EVENT_LOG,
+  VERILOG_SOURCE,
   NO_IC3IA_REDUCE_PREDS,
   NO_IC3IA_TRACK_IMPORTANT_VARS,
   NO_IC3IA_SIM_CEX,
@@ -196,7 +201,8 @@ const option::Descriptor usage[] = {
     "engine",
     Arg::NonEmpty,
     "  --engine, -e <engine> \tSelect engine from [bmc, bmc-sp, dar, ind, "
-    "interp, ismc, mbic3, ic3bits, ic3ia, msat-ic3ia, ic3sa, sygus-pdr]." },
+    "interp, ismc, mbic3, ic3bits, semantic-ic3, ic3ia, msat-ic3ia, ic3sa, "
+    "sygus-pdr]." },
   { BOUND,
     0,
     "k",
@@ -391,6 +397,41 @@ const option::Descriptor usage[] = {
     "variants but also runs the risk of myopic over-generalization. Some IC3 "
     "variants have better inductive generalization and do better with this "
     "option." },
+  { SEMANTIC_IC3_BLOCKING,
+    0,
+    "",
+    "semantic-ic3-blocking",
+    Arg::NonEmpty,
+    "  --semantic-ic3-blocking <mode> \tSelect SemanticIC3 blocking mode "
+    "from [fallback, llm] (default: fallback)." },
+  { SEMANTIC_IC3_ADVISOR_TIMEOUT_MS,
+    0,
+    "",
+    "semantic-ic3-advisor-timeout-ms",
+    Arg::Numeric,
+    "  --semantic-ic3-advisor-timeout-ms <integer> \tAdvisor timeout in "
+    "milliseconds (default: 0)." },
+  { SEMANTIC_IC3_MAX_CANDIDATES,
+    0,
+    "",
+    "semantic-ic3-max-candidates",
+    Arg::Numeric,
+    "  --semantic-ic3-max-candidates <integer> \tMaximum advisor candidates "
+    "per blocking event (default: 0)." },
+  { SEMANTIC_IC3_EVENT_LOG,
+    0,
+    "",
+    "semantic-ic3-event-log",
+    Arg::NonEmpty,
+    "  --semantic-ic3-event-log <path> \tAppend SemanticIC3 dry-run events "
+    "to this JSONL file." },
+  { VERILOG_SOURCE,
+    0,
+    "",
+    "verilog-source",
+    Arg::NonEmpty,
+    "  --verilog-source <path> \tOriginal Verilog/SystemVerilog source for "
+    "engines such as SemanticIC3 that need source-level semantic context." },
   { NO_IC3IA_REDUCE_PREDS,
     0,
     "",
@@ -780,6 +821,7 @@ namespace pono {
 
 const std::unordered_set<Engine> ic3_variants_set({ IC3_BOOL,
                                                     IC3_BITS,
+                                                    SEMANTIC_IC3,
                                                     MBIC3,
                                                     IC3IA_ENGINE,
                                                     MSAT_IC3IA,
@@ -950,6 +992,36 @@ ProverResult PonoOptions::parse_and_set_options(int argc,
           break;
         case IC3_FUNCTIONAL_PREIMAGE: ic3_functional_preimage_ = true; break;
         case NO_IC3_UNSATCORE_GEN: ic3_unsatcore_gen_ = false; break;
+        case SEMANTIC_IC3_BLOCKING:
+          if (opt.arg == std::string("fallback")) {
+            semantic_ic3_blocking_mode_ = SEMANTIC_IC3_BLOCK_FALLBACK;
+          } else if (opt.arg == std::string("llm")) {
+            semantic_ic3_blocking_mode_ = SEMANTIC_IC3_BLOCK_LLM;
+          } else {
+            throw PonoException("Unknown --semantic-ic3-blocking option: "
+                                + std::string(opt.arg));
+          }
+          break;
+        case SEMANTIC_IC3_ADVISOR_TIMEOUT_MS:
+          if (opt.arg[0] == '-') {
+            throw PonoException(
+                "--semantic-ic3-advisor-timeout-ms must be nonnegative");
+          }
+          semantic_ic3_advisor_timeout_ms_ = std::stoul(opt.arg);
+          break;
+        case SEMANTIC_IC3_MAX_CANDIDATES:
+          if (opt.arg[0] == '-') {
+            throw PonoException(
+                "--semantic-ic3-max-candidates must be nonnegative");
+          }
+          semantic_ic3_max_candidates_ = std::stoul(opt.arg);
+          break;
+        case SEMANTIC_IC3_EVENT_LOG:
+          semantic_ic3_event_log_ = opt.arg;
+          break;
+        case VERILOG_SOURCE:
+          verilog_source_ = opt.arg;
+          break;
         case NO_IC3IA_REDUCE_PREDS: ic3ia_reduce_preds_ = false;
         case NO_IC3IA_TRACK_IMPORTANT_VARS: ic3ia_track_important_vars_ = false;
         case NO_IC3IA_SIM_CEX: ic3ia_sim_cex_ = false; break;
@@ -1173,6 +1245,10 @@ string to_string(Engine e)
     }
     case IC3_BITS: {
       res = "ic3bits";
+      break;
+    }
+    case SEMANTIC_IC3: {
+      res = "semantic-ic3";
       break;
     }
     case IC3IA_ENGINE: {

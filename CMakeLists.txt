@@ -238,6 +238,7 @@ set(
   "${PROJECT_SOURCE_DIR}/engines/ic3.cpp"
   "${PROJECT_SOURCE_DIR}/engines/ic3base.cpp"
   "${PROJECT_SOURCE_DIR}/engines/ic3bits.cpp"
+  "${PROJECT_SOURCE_DIR}/engines/semantic_ic3.cpp"
   "${PROJECT_SOURCE_DIR}/engines/ic3ia.cpp"
   "${PROJECT_SOURCE_DIR}/engines/ic3sa.cpp"
   "${PROJECT_SOURCE_DIR}/engines/interpolantmc.cpp"
