@@ -69,9 +69,10 @@ enum optionIndex
   IC3_FUNCTIONAL_PREIMAGE,
   NO_IC3_UNSATCORE_GEN,
   SEMANTIC_IC3_BLOCKING,
-  SEMANTIC_IC3_ADVISOR_TIMEOUT_MS,
-  SEMANTIC_IC3_MAX_CANDIDATES,
   SEMANTIC_IC3_EVENT_LOG,
+  SEMANTIC_IC3_ORACLE,
+  SEMANTIC_IC3_MAX_LLM_CALLS,
+  SEMANTIC_IC3_LLM_CONFIG,
   VERILOG_SOURCE,
   NO_IC3IA_REDUCE_PREDS,
   NO_IC3IA_TRACK_IMPORTANT_VARS,
@@ -404,20 +405,6 @@ const option::Descriptor usage[] = {
     Arg::NonEmpty,
     "  --semantic-ic3-blocking <mode> \tSelect SemanticIC3 blocking mode "
     "from [fallback, llm] (default: fallback)." },
-  { SEMANTIC_IC3_ADVISOR_TIMEOUT_MS,
-    0,
-    "",
-    "semantic-ic3-advisor-timeout-ms",
-    Arg::Numeric,
-    "  --semantic-ic3-advisor-timeout-ms <integer> \tAdvisor timeout in "
-    "milliseconds (default: 0)." },
-  { SEMANTIC_IC3_MAX_CANDIDATES,
-    0,
-    "",
-    "semantic-ic3-max-candidates",
-    Arg::Numeric,
-    "  --semantic-ic3-max-candidates <integer> \tMaximum advisor candidates "
-    "per blocking event (default: 0)." },
   { SEMANTIC_IC3_EVENT_LOG,
     0,
     "",
@@ -425,6 +412,29 @@ const option::Descriptor usage[] = {
     Arg::NonEmpty,
     "  --semantic-ic3-event-log <path> \tAppend SemanticIC3 dry-run events "
     "to this JSONL file." },
+  { SEMANTIC_IC3_ORACLE,
+    0,
+    "",
+    "semantic-ic3-oracle",
+    Arg::NonEmpty,
+    "  --semantic-ic3-oracle <path> \tPython oracle script to call in "
+    "SemanticIC3 llm mode. If omitted, llm mode only logs dry-run events and "
+    "falls back." },
+  { SEMANTIC_IC3_MAX_LLM_CALLS,
+    0,
+    "",
+    "semantic-ic3-max-llm-calls",
+    Arg::Numeric,
+    "  --semantic-ic3-max-llm-calls <count> \tMaximum LLM oracle calls per "
+    "SemanticIC3 run (default: 50)." },
+  { SEMANTIC_IC3_LLM_CONFIG,
+    0,
+    "",
+    "semantic-ic3-llm-config",
+    Arg::NonEmpty,
+    "  --semantic-ic3-llm-config <path> \tOpenRouter YAML configuration "
+    "passed to the SemanticIC3 oracle. If omitted, the oracle uses its "
+    "tracked default." },
   { VERILOG_SOURCE,
     0,
     "",
@@ -1002,22 +1012,17 @@ ProverResult PonoOptions::parse_and_set_options(int argc,
                                 + std::string(opt.arg));
           }
           break;
-        case SEMANTIC_IC3_ADVISOR_TIMEOUT_MS:
-          if (opt.arg[0] == '-') {
-            throw PonoException(
-                "--semantic-ic3-advisor-timeout-ms must be nonnegative");
-          }
-          semantic_ic3_advisor_timeout_ms_ = std::stoul(opt.arg);
-          break;
-        case SEMANTIC_IC3_MAX_CANDIDATES:
-          if (opt.arg[0] == '-') {
-            throw PonoException(
-                "--semantic-ic3-max-candidates must be nonnegative");
-          }
-          semantic_ic3_max_candidates_ = std::stoul(opt.arg);
-          break;
         case SEMANTIC_IC3_EVENT_LOG:
           semantic_ic3_event_log_ = opt.arg;
+          break;
+        case SEMANTIC_IC3_ORACLE:
+          semantic_ic3_oracle_ = opt.arg;
+          break;
+        case SEMANTIC_IC3_MAX_LLM_CALLS:
+          semantic_ic3_max_llm_calls_ = std::stoul(opt.arg);
+          break;
+        case SEMANTIC_IC3_LLM_CONFIG:
+          semantic_ic3_llm_config_ = opt.arg;
           break;
         case VERILOG_SOURCE:
           verilog_source_ = opt.arg;

@@ -15,11 +15,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
+#include <unistd.h>
+
+#include "smt-switch/smtlib_reader.h"
 #include "utils/logger.h"
 
 namespace pono {
@@ -30,6 +36,45 @@ struct NameSubstitution
 {
   std::string internal_name;
   std::string formula_name;
+};
+
+class CaptureAssertionReader : public smt::SmtLibReader
+{
+ public:
+  CaptureAssertionReader(smt::SmtSolver & solver,
+                         const std::unordered_map<std::string, smt::Term> & symbols)
+      : smt::SmtLibReader(solver), symbols_(symbols)
+  {
+  }
+
+  void new_symbol(const std::string & name, const smt::Sort & sort) override
+  {
+    const auto it = symbols_.find(name);
+    if (it == symbols_.end()) {
+      smt::SmtLibReader::new_symbol(name, sort);
+      return;
+    }
+
+    if (it->second->get_sort() != sort) {
+      throw SmtException("sort mismatch for SemanticIC3 LLM symbol " + name);
+    }
+    global_symbols_.add_mapping(name, it->second);
+    all_symbols_[name] = it->second;
+  }
+
+  void assert_formula(const smt::Term & assertion) override
+  {
+    if (assertion_) {
+      throw SmtException("SemanticIC3 LLM candidate had multiple asserts");
+    }
+    assertion_ = assertion;
+  }
+
+  const smt::Term & assertion() const { return assertion_; }
+
+ private:
+  const std::unordered_map<std::string, smt::Term> & symbols_;
+  smt::Term assertion_;
 };
 
 std::string json_escape(const std::string & in)
@@ -61,6 +106,123 @@ std::string json_escape(const std::string & in)
 std::string json_string(const std::string & in)
 {
   return "\"" + json_escape(in) + "\"";
+}
+
+std::string json_unescape(const std::string & in)
+{
+  std::ostringstream out;
+  for (std::size_t idx = 0; idx < in.size(); ++idx) {
+    if (in[idx] != '\\' || idx + 1 >= in.size()) {
+      out << in[idx];
+      continue;
+    }
+    const char ch = in[++idx];
+    switch (ch) {
+      case '"': out << '"'; break;
+      case '\\': out << '\\'; break;
+      case '/': out << '/'; break;
+      case 'b': out << '\b'; break;
+      case 'f': out << '\f'; break;
+      case 'n': out << '\n'; break;
+      case 'r': out << '\r'; break;
+      case 't': out << '\t'; break;
+      default:
+        // The current oracle output should not need unicode escapes for
+        // formula_smtlib2. Preserve unknown escapes rather than guessing.
+        out << '\\' << ch;
+        break;
+    }
+  }
+  return out.str();
+}
+
+bool extract_json_string_field(const std::string & json,
+                               const std::string & key,
+                               std::string & value)
+{
+  const std::string needle = "\"" + key + "\"";
+  std::size_t pos = json.find(needle);
+  if (pos == std::string::npos) {
+    return false;
+  }
+  pos = json.find(':', pos + needle.size());
+  if (pos == std::string::npos) {
+    return false;
+  }
+  ++pos;
+  while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) {
+    ++pos;
+  }
+  if (pos >= json.size() || json[pos] != '"') {
+    return false;
+  }
+  ++pos;
+
+  std::ostringstream raw;
+  bool escaped = false;
+  for (; pos < json.size(); ++pos) {
+    const char ch = json[pos];
+    if (escaped) {
+      raw << '\\' << ch;
+      escaped = false;
+    } else if (ch == '\\') {
+      escaped = true;
+    } else if (ch == '"') {
+      value = json_unescape(raw.str());
+      return true;
+    } else {
+      raw << ch;
+    }
+  }
+  return false;
+}
+
+bool write_file(const std::string & path, const std::string & contents)
+{
+  std::ofstream out(path);
+  if (!out) {
+    return false;
+  }
+  out << contents;
+  return static_cast<bool>(out);
+}
+
+bool file_exists(const std::string & path)
+{
+  std::ifstream in(path);
+  return static_cast<bool>(in);
+}
+
+std::string shell_quote(const std::string & in)
+{
+  std::ostringstream out;
+  out << "'";
+  for (const char ch : in) {
+    if (ch == '\'') {
+      out << "'\\''";
+    } else {
+      out << ch;
+    }
+  }
+  out << "'";
+  return out.str();
+}
+
+std::string temp_prefix(const std::string & event_log,
+                        const std::string & event_id,
+                        std::size_t counter)
+{
+  if (!event_log.empty()) {
+    return event_log + "." + event_id;
+  }
+  std::ostringstream out;
+  out << "/tmp/semantic_ic3_" << getpid() << "_" << counter;
+  return out.str();
+}
+
+std::string default_python()
+{
+  return file_exists(".venv/bin/python") ? ".venv/bin/python" : "python3";
 }
 
 std::string term_string(const smt::Term & term)
@@ -157,6 +319,28 @@ bool read_file(const std::string & path,
   return true;
 }
 
+bool read_file_contents(const std::string & path, std::string & contents)
+{
+  std::ifstream in(path);
+  if (!in) {
+    return false;
+  }
+  std::ostringstream buf;
+  buf << in.rdbuf();
+  contents = buf.str();
+  return true;
+}
+
+std::string sort_declaration(const smt::Sort & sort)
+{
+  switch (sort->get_sort_kind()) {
+    case smt::BOOL: return "Bool";
+    case smt::BV:
+      return "(_ BitVec " + std::to_string(sort->get_width()) + ")";
+    default: return sort->to_string();
+  }
+}
+
 }  // namespace
 
 SemanticIC3::SemanticIC3(const SafetyProperty & p,
@@ -164,7 +348,9 @@ SemanticIC3::SemanticIC3(const SafetyProperty & p,
                          const smt::SmtSolver & solver,
                          PonoOptions opt,
                          Engine engine)
-    : super(p, ts, solver, opt, engine), llm_event_counter_(0)
+    : super(p, ts, solver, opt, engine),
+      llm_event_counter_(0),
+      llm_call_counter_(0)
 {
 }
 
@@ -172,7 +358,26 @@ IC3Formula SemanticIC3::inductive_generalization(size_t i,
                                                   const IC3Formula & c)
 {
   if (options_.semantic_ic3_blocking_mode_ == SEMANTIC_IC3_BLOCK_LLM) {
-    write_llm_dry_run_event(i, c);
+    const std::size_t event_counter = llm_event_counter_++;
+    const std::string event_id =
+        "semantic_ic3_event_" + std::to_string(event_counter);
+    const std::string event_json = render_llm_dry_run_event(event_id, i, c);
+
+    if (!options_.semantic_ic3_event_log_.empty()) {
+      std::ofstream out(options_.semantic_ic3_event_log_, std::ios::app);
+      if (out) {
+        out << event_json << "\n";
+      } else {
+        logger.log(1,
+                   "SemanticIC3 could not open event log {}",
+                   options_.semantic_ic3_event_log_);
+      }
+    }
+
+    IC3Formula llm_out;
+    if (try_llm_generalization(event_id, event_json, i, c, llm_out)) {
+      return llm_out;
+    }
   }
 
   return super::inductive_generalization(i, c);
@@ -193,28 +398,162 @@ bool SemanticIC3::ic3formula_check_valid(const IC3Formula & u) const
          && ts_.only_curr(u.children.front());
 }
 
-void SemanticIC3::write_llm_dry_run_event(size_t i, const IC3Formula & c)
+bool SemanticIC3::try_llm_generalization(const std::string & event_id,
+                                         const std::string & event_json,
+                                         size_t i,
+                                         const IC3Formula & c,
+                                         IC3Formula & out)
 {
-  if (options_.semantic_ic3_event_log_.empty()) {
-    return;
+  if (options_.semantic_ic3_oracle_.empty()) {
+    return false;
+  }
+  if (llm_call_counter_ >= options_.semantic_ic3_max_llm_calls_) {
+    logger.log(2,
+               "SemanticIC3 reached LLM oracle call limit {}; falling back",
+               options_.semantic_ic3_max_llm_calls_);
+    return false;
   }
 
-  const std::string event_id =
-      "semantic_ic3_event_" + std::to_string(llm_event_counter_++);
-  std::ofstream out(options_.semantic_ic3_event_log_, std::ios::app);
-  if (!out) {
-    logger.log(1,
-               "SemanticIC3 could not open event log {}",
-               options_.semantic_ic3_event_log_);
-    return;
+  const std::string base =
+      temp_prefix(options_.semantic_ic3_event_log_, event_id, llm_event_counter_);
+  const std::string event_path = base + ".event.json";
+  const std::string candidate_path = base + ".candidate.json";
+  const std::string artifact_dir = base + ".artifacts";
+
+  if (!write_file(event_path, event_json + "\n")) {
+    logger.log(1, "SemanticIC3 could not write LLM event {}", event_path);
+    return false;
   }
 
-  out << render_llm_dry_run_event(event_id, i, c) << "\n";
-  if (!out) {
-    logger.log(1,
-               "SemanticIC3 failed while writing event log {}",
-               options_.semantic_ic3_event_log_);
+  std::string cmd =
+      shell_quote(default_python()) + " "
+      + shell_quote(options_.semantic_ic3_oracle_) + " --event-json "
+      + shell_quote(event_path) + " --out " + shell_quote(candidate_path)
+      + " --artifact-dir " + shell_quote(artifact_dir);
+  if (!options_.semantic_ic3_llm_config_.empty()) {
+    cmd += " --config " + shell_quote(options_.semantic_ic3_llm_config_);
   }
+
+  ++llm_call_counter_;
+  const int rc = std::system(cmd.c_str());
+  if (rc != 0) {
+    logger.log(2,
+               "SemanticIC3 LLM oracle failed for {} with status {}; falling "
+               "back for this obligation",
+               event_id,
+               rc);
+    return false;
+  }
+
+  std::string candidate_json;
+  if (!read_file_contents(candidate_path, candidate_json)) {
+    logger.log(1,
+               "SemanticIC3 could not read LLM candidate {}",
+               candidate_path);
+    return false;
+  }
+
+  std::string status;
+  if (!extract_json_string_field(candidate_json, "status", status)
+      || status != "ok") {
+    logger.log(2, "SemanticIC3 LLM candidate for {} was not ok", event_id);
+    return false;
+  }
+
+  std::string formula_smtlib2;
+  if (!extract_json_string_field(
+          candidate_json, "formula_smtlib2", formula_smtlib2)) {
+    logger.log(1,
+               "SemanticIC3 LLM candidate for {} had no formula_smtlib2",
+               event_id);
+    return false;
+  }
+
+  smt::Term lemma;
+  try {
+    lemma = parse_llm_candidate_formula(formula_smtlib2);
+  }
+  catch (const std::exception & e) {
+    logger.log(2,
+               "SemanticIC3 failed to parse LLM candidate for {}: {}",
+               event_id,
+               e.what());
+    return false;
+  }
+
+  if (!lemma || lemma->get_sort() != boolsort_ || !ts_.only_curr(lemma)) {
+    logger.log(2,
+               "SemanticIC3 rejected LLM candidate for {}: not a current-state "
+               "Boolean formula",
+               event_id);
+    return false;
+  }
+
+  const smt::Term blocked_cube = smart_not(lemma);
+  if (check_intersects(c.term, lemma)) {
+    logger.log(2,
+               "SemanticIC3 rejected LLM candidate for {}: it does not block "
+               "the target cube",
+               event_id);
+    return false;
+  }
+  if (check_intersects_initial(blocked_cube)) {
+    logger.log(2,
+               "SemanticIC3 rejected LLM candidate for {}: it excludes an "
+               "initial state",
+               event_id);
+    return false;
+  }
+
+  IC3Formula blocked = ic3formula_conjunction({ blocked_cube });
+  IC3Formula rel_out;
+  if (!rel_ind_check(i, blocked, rel_out, false)) {
+    logger.log(2,
+               "SemanticIC3 rejected LLM candidate for {}: relative induction "
+               "failed",
+               event_id);
+    return false;
+  }
+
+  out = IC3Formula(lemma, { lemma }, true);
+  logger.log(2,
+             "SemanticIC3 accepted LLM candidate for {}: {}",
+             event_id,
+             lemma);
+  return true;
+}
+
+smt::Term SemanticIC3::parse_llm_candidate_formula(const std::string & formula)
+{
+  std::unordered_map<std::string, smt::Term> symbols;
+  for (const auto & sv : ts_.statevars()) {
+    symbols[llm_formula_name(sv)] = sv;
+  }
+
+  std::ostringstream script;
+  script << "(set-logic ALL)\n";
+  for (const auto & sv : ts_.statevars()) {
+    script << "(declare-fun " << quoted_formula_symbol(llm_formula_name(sv))
+           << " () " << sort_declaration(sv->get_sort()) << ")\n";
+  }
+  script << "(assert " << formula << ")\n";
+
+  const std::string path =
+      temp_prefix("", "candidate_parse", llm_event_counter_) + ".smt2";
+  if (!write_file(path, script.str())) {
+    throw SmtException("could not write temporary candidate SMT-LIB file");
+  }
+
+  CaptureAssertionReader reader(solver_, symbols);
+  const int parse_res = reader.parse(path);
+  std::remove(path.c_str());
+  if (parse_res != 0) {
+    throw SmtException("SMT-LIB parser returned nonzero status");
+  }
+  if (!reader.assertion()) {
+    throw SmtException("candidate SMT-LIB script had no assertion");
+  }
+  return reader.assertion();
 }
 
 std::string SemanticIC3::render_llm_dry_run_event(
@@ -259,8 +598,21 @@ std::string SemanticIC3::render_llm_dry_run_event(
   out << "\"event_id\":" << json_string(event_id) << ",";
   out << "\"level\":" << i << ",";
   out << "\"mode\":\"llm\",";
-  out << "\"disposition\":\"fallback_after_dry_run\",";
+  out << "\"disposition\":"
+      << json_string(options_.semantic_ic3_oracle_.empty()
+                         ? "fallback_after_dry_run"
+                         : "oracle_attempt")
+      << ",";
   out << "\"input_file\":" << json_string(options_.filename_) << ",";
+
+  out << "\"oracle_config\":{";
+  if (options_.semantic_ic3_llm_config_.empty()) {
+    out << "\"path\":null,\"selection\":\"oracle_default\"";
+  } else {
+    out << "\"path\":" << json_string(options_.semantic_ic3_llm_config_)
+        << ",\"selection\":\"explicit\"";
+  }
+  out << "},";
 
   out << "\"source\":{";
   if (options_.verilog_source_.empty()) {
@@ -302,6 +654,16 @@ std::string SemanticIC3::render_llm_dry_run_event(
   }
   out << "]},";
 
+  out << "\"constraints\":[";
+  const auto & constraints = ts_.constraints();
+  for (std::size_t idx = 0; idx < constraints.size(); ++idx) {
+    if (idx) {
+      out << ",";
+    }
+    out << json_string(term_string(constraints[idx].first, substitutions));
+  }
+  out << "],";
+
   out << "\"property\":";
   out << json_string(term_string(smart_not(bad_), substitutions));
   out << ",";
@@ -321,16 +683,18 @@ std::string SemanticIC3::render_llm_dry_run_event(
   out << "\"logical_frame\":{";
   if (i > 0) {
     out << "\"index\":" << (i - 1) << ",";
-    out << "\"term\":"
-        << json_string(term_string(get_frame_term(i - 1), substitutions))
-        << ",";
   } else {
     out << "\"index\":null,";
-    out << "\"term\":null,";
   }
   out << "\"clauses\":[";
   bool first_clause = true;
-  if (i > 0) {
+  if (i == 1) {
+    out << "{";
+    out << "\"stored_at_frame\":0,";
+    out << "\"term\":"
+        << json_string(term_string(ts_.init(), substitutions));
+    out << "}";
+  } else if (i > 1) {
     for (std::size_t frame_idx = i - 1; frame_idx < frames_.size();
          ++frame_idx) {
       for (const auto & frame_clause : frames_[frame_idx]) {

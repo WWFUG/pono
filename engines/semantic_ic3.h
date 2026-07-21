@@ -39,12 +39,19 @@ class SemanticIC3 : public IC3Bits
 
  private:
   std::size_t llm_event_counter_;
-
-  void write_llm_dry_run_event(size_t i, const IC3Formula & c);
+  std::size_t llm_call_counter_;
 
   std::string render_llm_dry_run_event(const std::string & event_id,
                                        size_t i,
                                        const IC3Formula & c) const;
+
+  bool try_llm_generalization(const std::string & event_id,
+                              const std::string & event_json,
+                              size_t i,
+                              const IC3Formula & c,
+                              IC3Formula & out);
+
+  smt::Term parse_llm_candidate_formula(const std::string & formula);
 
   std::string llm_formula_name(const smt::Term & statevar) const;
 };
